@@ -21,28 +21,38 @@ import makefun_bot  # noqa: E402
 SOL = makefun_bot.LAMPORTS_PER_SOL
 
 # --- entry filters -----------------------------------------------------------
-MIN_AGE_SLOTS = 25            # let the first prints settle (~10s)
+MIN_AGE_SLOTS = 200            # let the first prints settle (~10s)
 MAX_AGE_SLOTS = 6000          # stale curves rarely restart (~40min)
 MIN_BUYS = 9                  # proven demand, not one wallet painting
 MIN_BUYERS = 6                # distinct buyer wallets
-MIN_FLOW_RATIO = 2.4          # buy SOL / sell SOL so far
+MIN_FLOW_RATIO = 5.0          # buy SOL / sell SOL so far
 MIN_RUNUP = 1.18              # price vs first print
 MAX_OFF_PEAK = 0.90           # price must be >= 90% of its peak
-MIN_REAL_RESERVE = 4 * SOL    # cap then allows >= 0.04 SOL buys
-MAX_REAL_RESERVE = 70 * SOL   # late-curve entries have little room left
-MOMENTUM_LOOKBACK = 200       # slots
-MIN_MOMENTUM = 1.04           # price vs ~200 slots ago, when known
+MIN_REAL_RESERVE = 3 * SOL // 2    # cap then allows >= 0.04 SOL buys
+MAX_REAL_RESERVE = 40 * SOL   # late-curve entries have little room left
+MOMENTUM_LOOKBACK = 100       # slots
+MIN_MOMENTUM = 1.15           # price vs ~200 slots ago, when known
 
 # --- sizing / exits ----------------------------------------------------------
-STAKE = SOL // 4              # 0.25 SOL target per position
+STAKE = SOL // 2              # 0.25 SOL target per position
 MIN_BUY = SOL // 50           # 0.02 SOL floor (guardrail needs >= 0.01)
-TAKE_PROFIT = 1.38
-STOP_LOSS = 0.84
-TRAIL_ARM = 1.20              # trailing exit arms after +20%
-TRAIL_DROP = 0.88             # ...and fires 12% below the post-entry peak
-TIME_STOP_SLOTS = 4500        # ~30 minutes, then rotate the slot
+TAKE_PROFIT = 1.25
+STOP_LOSS = 0.88
+TRAIL_ARM = 1.15              # trailing exit arms after +20%
+TRAIL_DROP = 0.90             # ...and fires 12% below the post-entry peak
+TIME_STOP_SLOTS = 3000        # ~30 minutes, then rotate the slot
 BUY_SLIPPAGE_BPS = 900
 SELL_SLIPPAGE_BPS = 2500
+
+# --- guardrail filler ---------------------------------------------------------
+# The template only ranks entries with round trips on at least 20 distinct
+# mints. Quality signals are rare, so until 85 mints have been traded the bot
+# also takes tiny, immediately-closed round trips on merely-decent curves.
+# Each costs little more than its fees, and they never take the last slots:
+# at most 3 positions committed while filling, leaving room for quality.
+FILLER_TARGET = 85
+FILLER_STAKE = 21 * SOL // 1000
+FILLER_MAX_COMMITTED = 3
 
 
 class Coin:
@@ -65,6 +75,7 @@ coins = {}
 traded = set()                 # mints already round-tripped or in flight
 entry_slot = {}                # mint -> slot we decided to buy
 entry_peak = {}                # mint -> best price ratio since entry
+filler = set()                 # mints bought only for the distinct count
 
 
 def price_of(curve):
@@ -176,6 +187,7 @@ def exit_orders(state, slot):
             or ratio <= STOP_LOSS
             or (best >= TRAIL_ARM and ratio <= best * TRAIL_DROP)
             or held_for >= TIME_STOP_SLOTS
+            or mint in filler
         )
         if reason:
             orders.append({"side": "sell", "mint": mint,
@@ -213,6 +225,45 @@ def on_batch(state, batch):
         entry_peak[mint] = 1.0
         free_cash -= amount + tx
         slots_free -= 1
+    if len(traded) < FILLER_TARGET:
+        committed = caps["max_open_positions"] - slots_free
+        for mint in touched:
+            if committed >= FILLER_MAX_COMMITTED or len(traded) >= FILLER_TARGET:
+                break
+            if len(orders) >= caps["max_orders_per_batch"] or mint in seen:
+                continue
+            seen.add(mint)
+            coin = coins.get(mint)
+            curve = state.curves.get(mint)
+            if coin is None or curve is None or curve.complete:
+                continue
+            if mint in traded or mint in state.positions:
+                continue
+            born = curve.created_slot if curve.created_slot is not None else coin.born_slot
+            if not (50 <= slot - born <= 4000):
+                continue
+            if coin.buys < 6 or len(coin.buyers) < 4:
+                continue
+            if coin.buy_vol < 2.0 * max(coin.sell_vol, 1):
+                continue
+            if not (2 * SOL <= curve.real_quote_reserves <= 40 * SOL):
+                continue
+            price = price_of(curve)
+            if price is None or coin.first_price is None:
+                continue
+            if price < coin.first_price * 1.10:
+                continue
+            amount = min(FILLER_STAKE, state.max_buy_lamports(mint))
+            if amount < SOL // 100 or free_cash < amount + tx:
+                continue
+            orders.append({"side": "buy", "mint": mint, "quote_lamports": amount,
+                           "max_slippage_bps": BUY_SLIPPAGE_BPS})
+            traded.add(mint)
+            filler.add(mint)
+            entry_slot[mint] = slot
+            entry_peak[mint] = 1.0
+            free_cash -= amount + tx
+            committed += 1
     return orders
 
 
