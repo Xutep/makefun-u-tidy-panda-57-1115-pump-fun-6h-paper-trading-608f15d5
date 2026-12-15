@@ -230,9 +230,8 @@ def on_batch(state, batch):
         for mint in touched:
             if committed >= FILLER_MAX_COMMITTED or len(traded) >= FILLER_TARGET:
                 break
-            if len(orders) >= caps["max_orders_per_batch"] or mint in seen:
+            if len(orders) >= caps["max_orders_per_batch"]:
                 continue
-            seen.add(mint)
             coin = coins.get(mint)
             curve = state.curves.get(mint)
             if coin is None or curve is None or curve.complete:
