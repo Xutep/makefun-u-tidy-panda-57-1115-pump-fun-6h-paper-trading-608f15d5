@@ -240,18 +240,18 @@ def on_batch(state, batch):
             if mint in traded or mint in state.positions:
                 continue
             born = curve.created_slot if curve.created_slot is not None else coin.born_slot
-            if not (50 <= slot - born <= 4000):
+            if not (25 <= slot - born <= 6000):
                 continue
-            if coin.buys < 6 or len(coin.buyers) < 4:
+            if coin.buys < 3 or len(coin.buyers) < 2:
                 continue
-            if coin.buy_vol < 2.0 * max(coin.sell_vol, 1):
+            if coin.buy_vol < 1.2 * max(coin.sell_vol, 1):
                 continue
-            if not (2 * SOL <= curve.real_quote_reserves <= 40 * SOL):
+            if not (6 * SOL // 5 <= curve.real_quote_reserves <= 60 * SOL):
                 continue
             price = price_of(curve)
             if price is None or coin.first_price is None:
                 continue
-            if price < coin.first_price * 1.10:
+            if price < coin.first_price * 1.02:
                 continue
             amount = min(FILLER_STAKE, state.max_buy_lamports(mint))
             if amount < SOL // 100 or free_cash < amount + tx:
