@@ -46,12 +46,12 @@ SELL_SLIPPAGE_BPS = 2500
 
 # --- guardrail filler ---------------------------------------------------------
 # The template only ranks entries with round trips on at least 20 distinct
-# mints. Quality signals are rare, so until 85 mints have been traded the bot
+# mints. Quality signals are rare, so until 40 mints have been traded the bot
 # also takes tiny, immediately-closed round trips on merely-decent curves.
 # Each costs little more than its fees, and they never take the last slots:
 # at most 3 positions committed while filling, leaving room for quality.
-FILLER_TARGET = 85
-FILLER_STAKE = 21 * SOL // 1000
+FILLER_TARGET = 40
+FILLER_STAKE = 11 * SOL // 1000
 FILLER_MAX_COMMITTED = 3
 
 
